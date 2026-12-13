@@ -1,0 +1,586 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Semaphore Protocol — flag relay demo</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 100 100%27%3E%3Ctext y=%27.9em%27 font-size=%2790%27%3E%E2%9A%91%3C/text%3E%3C/svg%3E">
+<meta name="description" content="In-browser simulation of a semaphore flag relay: two-arm symbols, fog errors, repetition coding and priority flags, compared honestly with radio.">
+<style>
+  :root{
+    --ink:#1d2a33; --muted:#5b6b74; --paper:#f6f1e5; --card:#fffdf6;
+    --line:#ddd2ba; --accent:#b4472f; --accent2:#2e6f6a; --gold:#d9a441;
+    --ok:#2e6f4e; --bad:#b02a2a; --radius:14px;
+    --shadow:0 10px 30px rgba(60,45,20,.14);
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{margin:0;font-family:Georgia,"Iowan Old Style","Times New Roman",serif;color:var(--ink);
+    background:linear-gradient(180deg,#f3ead6 0,#f6f1e5 340px,#efe7d2 100%);}
+  .wrap{max-width:1180px;margin:0 auto;padding:28px 18px 56px}
+  header.top{display:flex;flex-wrap:wrap;gap:14px;align-items:flex-end;justify-content:space-between;margin-bottom:16px}
+  h1{font-size:clamp(30px,4.6vw,48px);line-height:1.02;margin:0;letter-spacing:.2px}
+  h1 .flag{color:var(--accent)}
+  .sub{color:var(--muted);max-width:640px;margin:8px 0 0;font-size:16.5px;line-height:1.45}
+  .badge{display:inline-block;border:1.5px solid var(--ink);border-radius:999px;padding:5px 12px;
+    font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;background:var(--card);white-space:nowrap}
+  .badge strong{color:var(--accent)}
+  .stage-card{background:var(--card);border:1px solid var(--line);border-radius:20px;box-shadow:var(--shadow);overflow:hidden;position:relative}
+  .stage-head{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;padding:13px 18px;border-bottom:1px solid var(--line)}
+  .stage-head .now{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:14px}
+  .stage-head .now b{font-size:19px;color:var(--accent)}
+  .vis{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;color:var(--muted)}
+  svg#scene{display:block;width:100%;height:auto}
+  .tower-label{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:15px;font-weight:700;fill:#24333d;text-anchor:middle}
+  .tower-status{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;fill:#41525c;text-anchor:middle}
+  .tower-symbol{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:17px;font-weight:700;fill:#b4472f;text-anchor:middle}
+  .arm{transition:transform .45s cubic-bezier(.34,1.3,.5,1)}
+  .fogbank{animation:drift 26s ease-in-out infinite alternate}
+  .fogbank.slow{animation-duration:40s}
+  @keyframes drift{from{transform:translateX(-26px)}to{transform:translateX(26px)}}
+  .readout{display:grid;grid-template-columns:1fr;gap:6px;padding:14px 18px 16px;border-top:1px solid var(--line);background:#fbf7ea}
+  .readout .row{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+  .readout .cap{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);width:118px;flex:none}
+  .cells{display:flex;flex-wrap:wrap;gap:5px;min-height:40px;align-items:center}
+  .cell{width:34px;height:40px;border:1.5px solid var(--line);border-radius:8px;background:#fff;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;
+    font-family:ui-monospace,Menlo,Consolas,monospace;font-size:17px;font-weight:700;line-height:1}
+  .cell small{font-size:10px;font-weight:400;margin-top:2px}
+  .cell.ok{border-color:#9dc3ab;color:var(--ok)} .cell.bad{border-color:#e0a3a3;color:var(--bad);background:#fdf0ef}
+  .cell.pending{color:#b7ab8d;border-style:dashed}
+  .cell.orig{color:var(--ink)}
+  .verdict{font-size:15.5px}
+  .grid{display:grid;grid-template-columns:1.25fr 1fr 1fr;gap:16px;margin-top:16px}
+  @media(max-width:920px){.grid{grid-template-columns:1fr}}
+  .panel{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:17px 18px}
+  .panel h2{margin:0 0 12px;font-size:19px}
+  .panel h2 .k{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;letter-spacing:.13em;text-transform:uppercase;color:var(--accent);display:block;margin-bottom:3px}
+  label.f{display:block;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:13px 0 6px}
+  label.f:first-of-type{margin-top:0}
+  input[type=text]{width:100%;padding:11px 12px;font:700 17px ui-monospace,Menlo,Consolas,monospace;letter-spacing:.14em;text-transform:uppercase;
+    border:1.5px solid var(--line);border-radius:10px;background:#fff;color:var(--ink)}
+  input[type=range]{width:100%;accent-color:var(--accent);height:28px}
+  .btnrow{display:flex;flex-wrap:wrap;gap:9px;margin-top:14px}
+  button{font:600 15px Georgia,serif;padding:10px 16px;border-radius:999px;border:1.5px solid var(--ink);
+    background:var(--ink);color:#fdf8ec;cursor:pointer}
+  button:hover{filter:brightness(1.15)} button:active{transform:translateY(1px)}
+  button.priority{background:var(--accent);border-color:var(--accent)}
+  button.ghost{background:transparent;color:var(--ink)}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  :focus-visible{outline:3px solid var(--gold);outline-offset:2px;border-radius:6px}
+  .seg{display:flex;border:1.5px solid var(--ink);border-radius:999px;overflow:hidden}
+  .seg label{flex:1;text-align:center;padding:9px 6px;cursor:pointer;font:600 14.5px ui-monospace,Menlo,Consolas,monospace;background:#fff}
+  .seg input{position:absolute;opacity:0;pointer-events:none}
+  .seg label:has(input:checked){background:var(--accent2);color:#fff}
+  .seg label:has(input:focus-visible){outline:3px solid var(--gold);outline-offset:-3px}
+  .hint{color:var(--muted);font-size:14px;line-height:1.5;margin:11px 0 0}
+  .hint b{color:var(--ink)}
+  select{padding:9px 10px;border:1.5px solid var(--line);border-radius:10px;background:#fff;font:600 14.5px Georgia,serif;color:var(--ink)}
+  .check{display:flex;gap:9px;align-items:flex-start;margin-top:13px;font-size:15px;cursor:pointer}
+  .check input{width:19px;height:19px;accent-color:var(--accent);margin-top:1px;flex:none}
+  ul.queue{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+  ul.queue li{border:1.5px solid var(--line);border-radius:10px;padding:9px 12px;background:#fff;
+    font-family:ui-monospace,Menlo,Consolas,monospace;font-size:14px;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}
+  ul.queue li.prio{border-color:var(--accent);background:#fdf1ec}
+  ul.queue li .st{color:var(--muted)}
+  .empty{color:var(--muted);font-style:italic}
+  dl.counters{display:grid;grid-template-columns:1fr auto;gap:8px 14px;margin:0;font-size:15.5px}
+  dl.counters dt{color:var(--muted)} dl.counters dd{margin:0;font-family:ui-monospace,Menlo,Consolas,monospace;font-weight:700;text-align:right}
+  .compare{width:100%;border-collapse:collapse;font-size:15px}
+  .compare th,.compare td{padding:8px 6px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+  .compare th{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+  .compare td.num{font-family:ui-monospace,Menlo,Consolas,monospace;font-weight:700;white-space:nowrap}
+  .statusline{margin-top:16px;border:1.5px dashed var(--gold);background:#fdf6e0;border-radius:var(--radius);padding:12px 16px;font-size:15.5px}
+  details{margin-top:16px;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:15px 18px}
+  summary{cursor:pointer;font-weight:700;font-size:17px}
+  details p,details li{line-height:1.55;color:#37474f}
+  code{font-family:ui-monospace,Menlo,Consolas,monospace;background:#f1e9d4;padding:1px 5px;border-radius:5px;font-size:.92em}
+  footer{margin-top:22px;color:var(--muted);font-size:14px;line-height:1.55}
+  #loading{position:fixed;inset:0;background:#f6f1e5;z-index:50;display:flex;flex-direction:column;gap:14px;align-items:center;justify-content:center;font-size:19px}
+  #loading .spin{width:44px;height:44px;border-radius:50%;border:5px solid var(--line);border-top-color:var(--accent);animation:sp 0.9s linear infinite}
+  @keyframes sp{to{transform:rotate(360deg)}}
+  .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+  @media (prefers-reduced-motion: reduce){
+    html{scroll-behavior:auto}
+    .arm{transition:none} .fogbank{animation:none} #loading .spin{animation:none}
+    button:active{transform:none}
+  }
+</style>
+</head>
+<body>
+<div id="loading" role="status"><div class="spin" aria-hidden="true"></div><div>Raising the towers…</div></div>
+<noscript><p style="padding:20px">This demo needs JavaScript to wave the flags. The protocol itself is described in SPEC.md in the repository.</p></noscript>
+
+<div class="wrap">
+  <header class="top">
+    <div>
+      <h1><span class="flag">⚑</span> Semaphore Protocol</h1>
+      <p class="sub">Five towers on five hills relay a message arm-position by arm-position.
+      Fog slips a reading to a neighbouring angle; sending each symbol three times and voting
+      buys reliability back — at three times the cost. A priority flag jumps the queue.</p>
+    </div>
+    <span class="badge"><strong>Simulation</strong> · runs entirely in your browser · no network</span>
+  </header>
+
+  <section class="stage-card" aria-label="Semaphore tower chain">
+    <div class="stage-head">
+      <div class="now" id="nowLine">Chain idle — send a message below.</div>
+      <div class="vis" id="visLine">visibility: light haze</div>
+    </div>
+    <svg id="scene" viewBox="0 0 1200 560" role="img"
+         aria-label="Five semaphore towers on hills. Each operator holds two flags; the pair of arm positions encodes one symbol.">
+      <defs>
+        <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#bcd9e8"/><stop offset=".55" stop-color="#e9e4cd"/><stop offset="1" stop-color="#f6dfae"/>
+        </linearGradient>
+        <linearGradient id="hillFar" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#8fae8b"/><stop offset="1" stop-color="#6f9169"/>
+        </linearGradient>
+        <linearGradient id="hillNear" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#6d9a63"/><stop offset="1" stop-color="#4c7a4a"/>
+        </linearGradient>
+      </defs>
+      <rect x="0" y="0" width="1200" height="560" fill="url(#sky)"/>
+      <circle cx="1045" cy="88" r="42" fill="#f4c95d" opacity=".9"/>
+      <circle cx="1045" cy="88" r="62" fill="#f4c95d" opacity=".22"/>
+      <g fill="#ffffff" opacity=".75" aria-hidden="true">
+        <ellipse cx="210" cy="80" rx="86" ry="20"/><ellipse cx="262" cy="66" rx="56" ry="17"/>
+        <ellipse cx="640" cy="56" rx="72" ry="16"/><ellipse cx="688" cy="44" rx="44" ry="13"/>
+      </g>
+      <g stroke="#5b6b74" stroke-width="2.4" fill="none" stroke-linecap="round" aria-hidden="true">
+        <path d="M430 110 q9 -9 18 0 q9 -9 18 0"/><path d="M492 132 q7 -7 14 0 q7 -7 14 0"/>
+      </g>
+      <path d="M0 392 Q180 300 360 356 T720 340 T1200 372 V560 H0 Z" fill="url(#hillFar)" opacity=".85"/>
+      <path d="M0 470 Q200 388 420 442 T840 428 T1200 458 V560 H0 Z" fill="url(#hillNear)"/>
+      <g id="towers"></g>
+      <g id="fogLayer" aria-hidden="true"></g>
+    </svg>
+    <div class="readout">
+      <div class="row"><span class="cap">Sent</span><div class="cells" id="sentCells"><span class="empty">nothing yet</span></div></div>
+      <div class="row"><span class="cap">Received</span><div class="cells" id="recvCells"><span class="empty">the far tower is waiting</span></div></div>
+      <div class="row"><span class="cap">Verdict</span><div class="verdict" id="verdict">—</div></div>
+    </div>
+  </section>
+
+  <div class="grid">
+    <section class="panel" aria-labelledby="ctlH">
+      <h2 id="ctlH"><span class="k">Signal office</span>Send a message</h2>
+      <label class="f" for="msg">Message (A–Z and space, max 24)</label>
+      <input type="text" id="msg" value="HELLO WORLD" maxlength="24" autocomplete="off" spellcheck="false">
+      <div class="btnrow">
+        <button id="sendBtn" type="button">⚑ Send routine</button>
+        <button id="prioBtn" type="button" class="priority">⚑⚑ Priority: SOS</button>
+        <button id="stopBtn" type="button" class="ghost">Stop chain</button>
+      </div>
+      <p class="hint"><b>Try it:</b> send a long routine message, then hit <b>Priority</b> while it is
+      still crawling down the chain — the urgent message pre-empts it between symbols, and the
+      routine one resumes afterwards. Watch the queue panel.</p>
+
+      <label class="f" for="fog">Fog <span id="fogVal"></span></label>
+      <input type="range" id="fog" min="0" max="100" step="1" value="25"
+             aria-describedby="fogHint">
+      <p class="hint" id="fogHint"></p>
+
+      <label class="f" id="repLabel">Repetition coding (per hop)</label>
+      <div class="seg" role="radiogroup" aria-labelledby="repLabel">
+        <label><input type="radio" name="rep" value="1" checked> R = 1 · send once</label>
+        <label><input type="radio" name="rep" value="3"> R = 3 · majority vote</label>
+      </div>
+      <p class="hint">R = 3 reads every symbol three times at every tower and takes the majority.
+      It corrects most single slips — and makes the chain exactly three times slower.</p>
+
+      <label class="f" for="speed">Animation speed</label>
+      <select id="speed">
+        <option value="1">1× — operator pace</option>
+        <option value="2" selected>2×</option>
+        <option value="4">4× — impatient</option>
+      </select>
+      <label class="check"><input type="checkbox" id="jam">
+        <span><b>Jam the radio</b> — interference cripples the radio link; flags don't care (fog still bites).</span></label>
+    </section>
+
+    <section class="panel" aria-labelledby="qH">
+      <h2 id="qH"><span class="k">Tower queues</span>Who goes next</h2>
+      <ul class="queue" id="queueList"><li><span class="empty">Queue empty — the operators are drinking tea.</span></li></ul>
+      <h2 style="margin-top:22px"><span class="k">Counters, in words</span>How the chain is doing</h2>
+      <dl class="counters">
+        <dt>Messages delivered</dt><dd id="cDelivered">0</dd>
+        <dt>Delivered perfectly</dt><dd id="cPerfect">0</dd>
+        <dt>Symbols received</dt><dd id="cSymbols">0</dd>
+        <dt>Symbol errors at far end</dt><dd id="cErrors">0 (0%)</dd>
+        <dt>Corrupted reads en route</dt><dd id="cReads">0</dd>
+        <dt>Invalid / tied votes</dt><dd id="cInvalid">0</dd>
+        <dt>Last latency</dt><dd id="cLast">—</dd>
+        <dt>Mean latency</dt><dd id="cMean">—</dd>
+        <dt>Routine mean latency</dt><dd id="cRoutine">—</dd>
+        <dt>Urgent mean latency</dt><dd id="cUrgent">—</dd>
+        <dt>Unknown characters → space</dt><dd id="cUnknown">0</dd>
+      </dl>
+      <div class="btnrow"><button id="resetBtn" type="button" class="ghost">Reset counters</button></div>
+    </section>
+
+    <section class="panel" aria-labelledby="rH">
+      <h2 id="rH"><span class="k">Honest comparison</span>Flags vs radio</h2>
+      <table class="compare">
+        <thead><tr><th scope="col">Link</th><th scope="col">This message</th><th scope="col">Fog?</th></tr></thead>
+        <tbody>
+          <tr><td><b>⚑ Semaphore chain</b><br><span id="cmpSemNote">4 hops, symbol by symbol</span></td>
+              <td class="num" id="cmpSem">— ticks</td><td id="cmpSemFog">suffers</td></tr>
+          <tr><td><b>📻 Packet radio</b><br><span id="cmpRadioNote">whole message per packet</span></td>
+              <td class="num" id="cmpRadio">— ticks</td><td id="cmpRadioFog">immune</td></tr>
+        </tbody>
+      </table>
+      <p class="hint" id="cmpVerdict"></p>
+      <p class="hint">One tick = one symbol-read at one tower. Radio sends ~12 symbols per tick
+      and retransmits lost packets; the numbers above are the same toy model the benchmark uses,
+      not a measurement of any real radio.</p>
+    </section>
+  </div>
+
+  <div class="statusline" id="statusLine" role="status" aria-live="polite">
+    Ready. Clear-ish air, R = 1: a short message should arrive mostly intact.
+  </div>
+
+  <details>
+    <summary>How the code works — and where it honestly loses</summary>
+    <p>Each operator has <b>two arms</b>, each in one of <b>8 positions</b> (45° steps). The arms must
+    differ, so the unordered pairs give C(8,2) = <b>28 symbols</b>: <code>A</code>–<code>Z</code>,
+    space, and a priority/control symbol <code>⚑</code>. Pairs are numbered in order —
+    <code>A</code> = arms 0+1, <code>B</code> = 0+2, … <code>⚑</code> = 6+7 — the same table the
+    Python core in this repository uses.</p>
+    <p>A <b>corrupted read</b> slips one arm to a <b>neighbouring angle</b> (±45°). That usually
+    decodes to a different letter; occasionally the arms collide, which is an <b>invalid pair</b> —
+    counted as an error and shown as <code>?</code>, never silently fixed. With <b>R = 3</b> each tower
+    reads three times and majority-votes; a three-way tie is also an honest <code>?</code>.</p>
+    <ul>
+      <li><b>Radio and wired packet links crush flags</b> on throughput and latency wherever they work.</li>
+      <li><b>Dense fog can make semaphore useless</b> — crank the slider and watch errors compound hop by hop.</li>
+      <li><b>Repetition buys reliability at proportional cost</b>: R = 3 ≈ one third the throughput.</li>
+      <li><b>Flags only win in a narrow window</b>: radio jammed <i>and</i> wire cut <i>and</i> visibility holding.</li>
+      <li><b>Priority is not free</b>: every urgent message delays routine ones; the counters split latency by class so the starvation is visible, not hidden.</li>
+    </ul>
+    <p>This page is an <b>in-browser simulation mirroring the core rules</b> (28-symbol alphabet,
+    adjacent-angle fog errors, majority vote, priority pre-emption). The measured benchmark in the
+    repository runs the same model over many seeds and scenarios.</p>
+  </details>
+
+  <footer>Semaphore Protocol — a simulation / research toy. No flags were waved, no towers built,
+  and nothing on this page leaves your browser. Zero external resources.</footer>
+</div>
+<p class="sr" aria-live="polite" id="srLive"></p>
+
+<script>
+"use strict";
+/* ---- alphabet: C(8,2)=28 unordered arm pairs ---- */
+const SYMBOLS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ ⚑";
+const PAIRS = [];
+for (let i = 0; i < 8; i++) for (let j = i + 1; j < 8; j++) PAIRS.push([i, j]);
+const ENC = {}; PAIRS.forEach((p, k) => ENC[SYMBOLS[k]] = p);
+const DEC = {}; PAIRS.forEach((p, k) => DEC[p[0] + "," + p[1]] = SYMBOLS[k]);
+function decodePair(a, b) {
+  if (a === b) return null;                       // invalid pair
+  return DEC[Math.min(a, b) + "," + Math.max(a, b)] || null;
+}
+const HOPS = 4, TOWERS = 5;
+const $ = id => document.getElementById(id);
+const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/* ---- build towers ---- */
+const NS = "http://www.w3.org/2000/svg";
+function el(name, attrs, parent) {
+  const n = document.createElementNS(NS, name);
+  for (const k in attrs) n.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(n);
+  return n;
+}
+const towerX = [118, 358, 600, 842, 1082];
+const towerBaseY = [468, 428, 458, 420, 466];
+const towerNames = ["Sender", "Relay 1", "Relay 2", "Relay 3", "Receiver"];
+const towers = [];
+const towersG = $("towers");
+towerX.forEach((x, i) => {
+  const baseY = towerBaseY[i], topY = baseY - 150;
+  const g = el("g", { "class": "tower", id: "tower" + i }, towersG);
+  // stone tower
+  el("polygon", { points: `${x-34},${baseY} ${x-25},${topY+34} ${x+25},${topY+34} ${x+34},${baseY}`,
+                  fill: "#c9b48c" }, g);
+  el("polygon", { points: `${x-34},${baseY} ${x-25},${topY+34} ${x},${topY+34} ${x},${baseY}`, fill: "#bda87e" }, g);
+  for (let b = -1; b <= 1; b++)
+    el("rect", { x: x + b * 22 - 8, y: topY + 18, width: 16, height: 18, fill: "#a8916a" }, g);
+  el("rect", { x: x - 30, y: topY + 32, width: 60, height: 8, fill: "#8f7a55" }, g);
+  el("rect", { x: x - 7, y: topY + 66, width: 14, height: 22, rx: 7, fill: "#4a3d28" }, g);
+  el("rect", { x: x - 8, y: baseY - 34, width: 16, height: 34, rx: 8, fill: "#5d4c31" }, g);
+  // operator on the platform
+  const shoulderY = topY - 6;
+  const arms = [];
+  [-1, 1].forEach(side => {
+    const ag = el("g", { "class": "arm" }, g);
+    el("line", { x1: x, y1: shoulderY, x2: x, y2: shoulderY - 40, stroke: "#24333d", "stroke-width": 6, "stroke-linecap": "round" }, ag);
+    el("polygon", { points: `${x},${shoulderY-52} ${x + (side < 0 ? -24 : 24)},${shoulderY-42} ${x},${shoulderY-32}`,
+                    fill: side < 0 ? "#b4472f" : "#d9a441", stroke: "#7c2d1c", "stroke-width": 1 }, ag);
+    arms.push(ag);
+  });
+  el("line", { x1: x, y1: shoulderY, x2: x, y2: topY + 16, stroke: "#24333d", "stroke-width": 9, "stroke-linecap": "round" }, g);
+  el("circle", { cx: x, cy: shoulderY - 13, r: 10, fill: "#e8b48c", stroke: "#24333d", "stroke-width": 2 }, g);
+  el("path", { d: `M ${x-12} ${shoulderY-17} Q ${x} ${shoulderY-30} ${x+12} ${shoulderY-17} Z`, fill: "#2e6f6a" }, g);
+  const sym = el("text", { x: x, y: topY - 66, "class": "tower-symbol" }, g); sym.textContent = "·";
+  const lab = el("text", { x: x, y: baseY + 26, "class": "tower-label" }, g); lab.textContent = towerNames[i];
+  const st  = el("text", { x: x, y: baseY + 46, "class": "tower-status" }, g); st.textContent = "idle";
+  towers.push({ g, arms, sym, st, x, shoulderY });
+});
+/* fog banks between towers */
+const fogG = $("fogLayer"), fogBanks = [];
+for (let i = 0; i < 4; i++) {
+  const cx = (towerX[i] + towerX[i + 1]) / 2;
+  const g = el("g", { "class": "fogbank" + (i % 2 ? " slow" : ""), opacity: 0 }, fogG);
+  [[0, 330, 150, 34], [-60, 372, 120, 28], [70, 392, 130, 30], [0, 428, 170, 34]].forEach(([dx, y, rx, ry]) =>
+    el("ellipse", { cx: cx + dx, cy: y, rx, ry, fill: "#f4f6f4" }, g));
+  fogBanks.push(g);
+}
+const groundFog = el("g", { "class": "fogbank slow", opacity: 0 }, fogG);
+[[240, 500, 300, 36], [640, 516, 340, 38], [1010, 502, 280, 34]].forEach(([cx, y, rx, ry]) =>
+  el("ellipse", { cx, cy: y, rx, ry, fill: "#eef2ee" }, groundFog));
+
+function setArms(i, pair) {           // pair [a,b] positions 0..7, 0 = up, clockwise
+  const t = towers[i];
+  pair.forEach((pos, k) => {
+    t.arms[k].style.transformOrigin = `${t.x}px ${t.shoulderY}px`;
+    t.arms[k].style.transform = `rotate(${pos * 45}deg)`;
+  });
+}
+function setTower(i, ch, status) {
+  const t = towers[i];
+  if (ch === "?") { setArms(i, [4, 4]); t.sym.textContent = "? ✕"; }
+  else if (ch) { setArms(i, ENC[ch]); t.sym.textContent = ch === " " ? "␣" : ch; }
+  else { setArms(i, [3, 5]); t.sym.textContent = "·"; }
+  if (status !== undefined) t.st.textContent = status;
+}
+towers.forEach((_, i) => setTower(i, null, "idle"));
+
+/* ---- state ---- */
+const S = {
+  queue: [], current: null, running: false, gen: 0, tick: 0,
+  delivered: 0, perfect: 0, symbols: 0, errors: 0, corruptedReads: 0,
+  invalidVotes: 0, unknown: 0, latencies: [], routineLat: [], urgentLat: [],
+  lastLen: 11
+};
+const fogEl = $("fog"), msgEl = $("msg");
+const fog = () => +fogEl.value;
+const rep = () => +document.querySelector('input[name="rep"]:checked').value;
+const speed = () => +$("speed").value;
+const slipP = () => 0.55 * Math.pow(fog() / 100, 1.4);
+const sleep = ms => new Promise(r => setTimeout(r, reduced ? Math.min(ms, 60) : ms / speed()));
+
+function fogLabel() {
+  const f = fog();
+  return f < 8 ? "clear" : f < 30 ? "light haze" : f < 55 ? "fog" : f < 80 ? "thick fog" : "dense fog — chain barely visible";
+}
+function refreshFog() {
+  const f = fog() / 100;
+  fogBanks.forEach((g, i) => g.setAttribute("opacity", (f * (0.55 + i * 0.13)).toFixed(2)));
+  groundFog.setAttribute("opacity", (f * 0.75).toFixed(2));
+  towers.forEach((t, i) => t.g.setAttribute("opacity", (1 - f * 0.42 * (i / (TOWERS - 1))).toFixed(2)));
+  $("fogVal").textContent = `— ${fog()}% (${fogLabel()})`;
+  $("visLine").textContent = `visibility: ${fogLabel()} · each read slips with ≈${Math.round(slipP() * 100)}% chance`;
+  $("fogHint").innerHTML = `At this fog, every single read has about a <b>${Math.round(slipP() * 100)}%</b>
+    chance of slipping one arm by 45°. Errors compound across ${HOPS} hops — that is the chain being eaten.`;
+  refreshCompare();
+}
+function radioTicks(len) {
+  const base = Math.ceil(len / 12) + 2;               // packet + handshake
+  return $("jam").checked ? base * 9 + 14 : base;     // loss + retransmit backoff
+}
+function refreshCompare() {
+  const len = Math.max(1, S.lastLen), R = rep();
+  const sem = len * HOPS * R, rad = radioTicks(len), jam = $("jam").checked;
+  $("cmpSem").textContent = `${sem} ticks`;
+  $("cmpRadio").textContent = jam ? `≈${rad} ticks, many retries` : `${rad} ticks`;
+  $("cmpSemNote").textContent = `${HOPS} hops × R=${R}, symbol by symbol`;
+  $("cmpRadioNote").textContent = jam ? "packets lost to interference, backing off" : "whole message per packet";
+  $("cmpRadioFog").textContent = jam ? "immune to fog, not to jamming" : "immune";
+  $("cmpSemFog").textContent = `slip ≈${Math.round(slipP() * 100)}% per read`;
+  $("cmpVerdict").innerHTML = jam
+    ? `<b>Radio jammed:</b> flags (${sem} ticks) can now beat radio (≈${rad} ticks) — <i>if</i> the fog holds off.
+       This narrow window is the only place semaphore wins.`
+    : `<b>Radio wins by about ${Math.max(1, Math.round(sem / rad))}×</b> on latency and does not care about fog.
+       Flags are what you use when there is no radio, no wire, and no choice.`;
+}
+function counters() {
+  $("cDelivered").textContent = S.delivered;
+  $("cPerfect").textContent = S.perfect;
+  $("cSymbols").textContent = S.symbols;
+  $("cErrors").textContent = `${S.errors} (${S.symbols ? Math.round(100 * S.errors / S.symbols) : 0}%)`;
+  $("cReads").textContent = S.corruptedReads;
+  $("cInvalid").textContent = S.invalidVotes;
+  const mean = a => a.length ? Math.round(a.reduce((x, y) => x + y, 0) / a.length) + " ticks" : "—";
+  $("cLast").textContent = S.latencies.length ? S.latencies[S.latencies.length - 1] + " ticks" : "—";
+  $("cMean").textContent = mean(S.latencies);
+  $("cRoutine").textContent = mean(S.routineLat);
+  $("cUrgent").textContent = mean(S.urgentLat);
+  $("cUnknown").textContent = S.unknown;
+}
+function renderQueue() {
+  const items = [];
+  if (S.current) items.push({ job: S.current, st: `sending… symbol ${Math.min(S.current.next + 1, S.current.text.length)}/${S.current.text.length}` });
+  S.queue.forEach((job, i) => items.push({ job, st: i === 0 ? "next" : `waiting #${i + 1}` }));
+  $("queueList").innerHTML = items.length ? items.map(({ job, st }) =>
+    `<li class="${job.priority ? "prio" : ""}"><span>${job.priority ? "⚑⚑ URGENT" : "routine"} “${job.text.replace(/ /g, "␣")}”</span><span class="st">${st}</span></li>`).join("")
+    : `<li><span class="empty">Queue empty — the operators are drinking tea.</span></li>`;
+}
+function status(msg) { $("statusLine").textContent = msg; $("srLive").textContent = msg; }
+function cells(elId, text, received) {
+  const box = $(elId); box.innerHTML = "";
+  [...text].forEach((ch, i) => {
+    const d = document.createElement("div");
+    if (received === null) { d.className = "cell orig"; d.innerHTML = `${ch === " " ? "␣" : ch}<small>sent</small>`; }
+    else if (i < received.length) {
+      const ok = received[i] === ch;
+      d.className = "cell " + (ok ? "ok" : "bad");
+      d.innerHTML = `${received[i] === " " ? "␣" : received[i]}<small>${ok ? "✓ ok" : "✕ err"}</small>`;
+    } else { d.className = "cell pending"; d.innerHTML = `·<small>···</small>`; }
+    box.appendChild(d);
+  });
+}
+
+/* ---- one corrupted-or-clean read of a displayed symbol ---- */
+function readOnce(shown) {
+  if (shown === "?") return "?";                       // an error, once made, is relayed faithfully
+  let [a, b] = ENC[shown];
+  if (Math.random() < slipP()) {
+    S.corruptedReads++;
+    const step = Math.random() < 0.5 ? -1 : 1;
+    if (Math.random() < 0.5) a = (a + step + 8) % 8; else b = (b + step + 8) % 8;
+    return decodePair(a, b);                           // may be null = invalid pair
+  }
+  return shown;
+}
+
+async function relaySymbol(job, ch, gen) {
+  const R = rep();
+  setTower(0, ch, job.priority ? "⚑ sending urgent" : "sending");
+  towers.slice(1).forEach((_, i) => setTower(i + 1, null, "watching…"));
+  const [a, b] = ENC[ch];
+  $("nowLine").innerHTML = `Now relaying <b>${ch === " " ? "␣ (space)" : ch}</b> — arms ${a} + ${b} · symbol ${job.next + 1} of ${job.text.length}${job.priority ? " · ⚑ urgent" : ""}`;
+  await sleep(320); if (gen !== S.gen) return null;
+  let shown = ch;
+  for (let hop = 1; hop < TOWERS; hop++) {
+    const votes = [];
+    for (let r = 0; r < R; r++) {
+      S.tick++;
+      const v = readOnce(shown);
+      votes.push(v);
+      setTower(hop, v === null ? "?" : v,
+        `reading ${r + 1}/${R}: ${v === null ? "invalid ✕" : (v === " " ? "␣" : v)}`);
+      counters();
+      await sleep(R === 1 ? 430 : 240); if (gen !== S.gen) return null;
+    }
+    const tally = {};
+    votes.forEach(v => tally[String(v)] = (tally[String(v)] || 0) + 1);
+    const ranked = Object.entries(tally).sort((x, y) => y[1] - x[1]);
+    let winner;
+    if (ranked.length > 1 && ranked[0][1] === ranked[1][1]) winner = "?";        // tie: honest error
+    else winner = ranked[0][0] === "null" ? "?" : ranked[0][0];                  // invalid majority
+    if (winner === "?") S.invalidVotes++;
+    shown = winner;
+    setTower(hop, shown, winner === "?"
+      ? `✕ no valid majority (${votes.map(v => v === null ? "invalid" : v === " " ? "␣" : v).join(", ")})`
+      : R > 1 ? `✓ majority: ${shown === " " ? "␣" : shown} (${ranked[0][1]}/${R})` : `relaying ${shown === " " ? "␣" : shown}`);
+    await sleep(200); if (gen !== S.gen) return null;
+  }
+  return shown;
+}
+
+async function runChain(gen) {
+  if (S.running) return;
+  S.running = true;
+  while (S.queue.length && gen === S.gen) {
+    const job = S.queue.shift();
+    S.current = job; renderQueue();
+    cells("sentCells", job.text, null); cells("recvCells", job.text, job.received);
+    $("verdict").textContent = job.priority ? "⚑ Urgent message on the chain…" : "Relaying…";
+    let preempted = false;
+    while (job.next < job.text.length) {
+      const ch = job.text[job.next];
+      const got = await relaySymbol(job, ch, gen);
+      if (got === null || gen !== S.gen) { S.running = false; return; }
+      job.received += got; job.next++;
+      cells("recvCells", job.text, job.received);
+      renderQueue();
+      // priority pre-emption between symbols: urgent jumps ahead, routine resumes after
+      if (!job.priority && S.queue.length && S.queue[0].priority && job.next < job.text.length) {
+        S.queue.splice(1, 0, job);
+        status(`⚑ Priority flag! “${S.queue[0].text}” pre-empts the routine message between symbols — routine resumes after, and its latency counter keeps running.`);
+        preempted = true;
+        break;
+      }
+    }
+    S.current = null;
+    if (preempted) { renderQueue(); continue; }
+    // delivered
+    const errs = [...job.text].filter((c, i) => job.received[i] !== c).length;
+    const latency = S.tick - job.enqueuedTick;
+    S.delivered++; if (errs === 0) S.perfect++;
+    S.symbols += job.text.length; S.errors += errs;
+    S.latencies.push(latency);
+    (job.priority ? S.urgentLat : S.routineLat).push(latency);
+    towers.forEach((_, i) => setTower(i, i === TOWERS - 1 ? job.received[job.received.length - 1] : null,
+      i === TOWERS - 1 ? (errs ? `delivered with ${errs} error${errs > 1 ? "s" : ""} ✕` : "delivered ✓") : "idle"));
+    $("nowLine").textContent = "Chain idle — send another message.";
+    $("verdict").innerHTML = errs === 0
+      ? `✓ Delivered perfectly: “${job.received.replace(/ /g, "␣")}” in <b>${latency} ticks</b>.`
+      : `✕ Delivered with <b>${errs} symbol error${errs > 1 ? "s" : ""}</b>: sent “${job.text.replace(/ /g, "␣")}”, got “${job.received.replace(/ /g, "␣")}” in <b>${latency} ticks</b>. ${rep() === 1 ? "Try R = 3, or less fog." : "Even majority vote could not save it — that is dense fog."}`;
+    status($("verdict").textContent);
+    counters(); renderQueue();
+  }
+  S.running = false; renderQueue();
+}
+
+function enqueue(text, priority) {
+  let unknown = 0;
+  const clean = [...text.toUpperCase()].map(c => {
+    if (c === "⚑" || (c >= "A" && c <= "Z") || c === " ") return c;
+    unknown++; return " ";
+  }).join("").slice(0, 24).trim() || "HELLO";
+  S.unknown += unknown;
+  const job = { text: clean, priority, next: 0, received: "", enqueuedTick: S.tick };
+  S.lastLen = clean.length;
+  if (priority) {
+    const idx = S.queue.findIndex(j => !j.priority);
+    if (idx === -1) S.queue.push(job); else S.queue.splice(idx, 0, job);
+    status(`⚑ Priority message queued ahead of ${S.queue.length - 1} waiting routine message(s). It will pre-empt between symbols.`);
+  } else {
+    S.queue.push(job);
+    status(`Routine message “${clean}” queued (${S.queue.length} waiting). Fog ${fog()}%, R = ${rep()}.`);
+  }
+  counters(); renderQueue(); refreshCompare();
+  runChain(S.gen);
+}
+
+/* ---- wiring ---- */
+$("sendBtn").addEventListener("click", () => enqueue(msgEl.value, false));
+$("prioBtn").addEventListener("click", () => enqueue("⚑ SOS", true));
+msgEl.addEventListener("keydown", e => { if (e.key === "Enter") enqueue(msgEl.value, false); });
+msgEl.addEventListener("input", () => { S.lastLen = Math.max(1, msgEl.value.trim().length); refreshCompare(); });
+fogEl.addEventListener("input", refreshFog);
+document.querySelectorAll('input[name="rep"]').forEach(r => r.addEventListener("change", () => {
+  refreshCompare();
+  status(`Repetition R = ${rep()}: ${rep() === 1 ? "fast, fragile — every slip reaches the far end." : "three reads and a majority vote at every tower — slower, far more reliable."}`);
+}));
+$("jam").addEventListener("change", refreshCompare);
+$("stopBtn").addEventListener("click", () => {
+  S.gen++; S.queue = []; S.current = null; S.running = false;
+  towers.forEach((_, i) => setTower(i, null, "idle"));
+  $("nowLine").textContent = "Chain stopped — send a message below.";
+  status("Chain stopped. Queued messages dropped; counters kept.");
+  renderQueue();
+});
+$("resetBtn").addEventListener("click", () => {
+  Object.assign(S, { delivered: 0, perfect: 0, symbols: 0, errors: 0, corruptedReads: 0,
+                     invalidVotes: 0, unknown: 0, latencies: [], routineLat: [], urgentLat: [] });
+  counters(); status("Counters reset.");
+});
+refreshFog(); counters(); renderQueue();
+requestAnimationFrame(() => setTimeout(() => $("loading").remove(), reduced ? 0 : 350));
+</script>
+</body>
+</html>
