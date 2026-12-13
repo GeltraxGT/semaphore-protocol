@@ -1,0 +1,244 @@
+#!/usr/bin/env python3
+"""Command-line interface for the Semaphore Protocol simulation.
+
+Usage:
+    semaphore demo [--policy P] [--scenario S] [--seed N]
+    semaphore sim  [--policy P] [--scenario S] [--seed N]
+    semaphore bench
+
+demo   Compare policies on one scenario (all policies unless
+       --policy is given). Simulation only.
+sim    Run one policy on one scenario and print its metrics.
+bench  Run the full benchmark (bench/bench.py): all policies x
+       scenarios, >=5 seeds, writes bench/results.json.
+
+Exit codes: 0 success, 2 usage error or refusal (including the
+simulation core being absent), 1 runtime error.
+
+Python stdlib only.
+"""
+
+import argparse
+import importlib.util
+import os
+import sys
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DEFAULT_POLICY = "semaphore"
+DEFAULT_SCENARIO = "clear"
+DEFAULT_SEED = 42
+
+
+def _names(value):
+    """Normalise POLICIES / SCENARIOS (tuple, list, or dict) to a list of str."""
+    if isinstance(value, dict):
+        return [str(k) for k in value.keys()]
+    if isinstance(value, str):
+        return [value]
+    return [str(v) for v in value]
+
+
+def load_core():
+    """Import the simulation core, or raise ImportError with context."""
+    if REPO_ROOT not in sys.path:
+        sys.path.insert(0, REPO_ROOT)
+    from semaphore.core import POLICIES, SCENARIOS, simulate
+
+    return simulate, _names(POLICIES), _names(SCENARIOS)
+
+
+def refuse_no_core(exc):
+    print(
+        "semaphore: refusing to run: simulation core unavailable "
+        "(%s). Nothing was simulated and no numbers are fabricated." % exc,
+        file=sys.stderr,
+    )
+    return 2
+
+
+def validate_choice(kind, value, valid):
+    """Return an error message if value is not a known policy/scenario."""
+    if valid and value not in valid:
+        return "unknown %s %r (choose from: %s)" % (kind, value, ", ".join(valid))
+    return None
+
+
+def format_value(value):
+    if isinstance(value, float):
+        return "%.4f" % value
+    return str(value)
+
+
+def print_metrics(policy, scenario, seed, metrics):
+    print("policy:   %s" % policy)
+    print("scenario: %s" % scenario)
+    print("seed:     %d" % seed)
+    for key in sorted(metrics):
+        print("%s: %s" % (key, format_value(metrics[key])))
+
+
+def run_sim(args):
+    try:
+        simulate, policies, scenarios = load_core()
+    except ImportError as exc:
+        return refuse_no_core(exc)
+    for kind, value, valid in (
+        ("policy", args.policy, policies),
+        ("scenario", args.scenario, scenarios),
+    ):
+        error = validate_choice(kind, value, valid)
+        if error:
+            print("semaphore: %s" % error, file=sys.stderr)
+            return 2
+    try:
+        metrics = simulate(args.policy, args.scenario, seed=args.seed)
+    except Exception as exc:
+        print("semaphore: simulation failed: %s" % exc, file=sys.stderr)
+        return 1
+    if not isinstance(metrics, dict):
+        print(
+            "semaphore: simulation returned %r, expected dict of metrics"
+            % type(metrics).__name__,
+            file=sys.stderr,
+        )
+        return 1
+    print_metrics(args.policy, args.scenario, args.seed, metrics)
+    return 0
+
+
+def run_demo(args):
+    try:
+        simulate, policies, scenarios = load_core()
+    except ImportError as exc:
+        return refuse_no_core(exc)
+    error = validate_choice("scenario", args.scenario, scenarios)
+    if error:
+        print("semaphore: %s" % error, file=sys.stderr)
+        return 2
+    chosen = policies
+    if args.policy is not None:
+        error = validate_choice("policy", args.policy, policies)
+        if error:
+            print("semaphore: %s" % error, file=sys.stderr)
+            return 2
+        chosen = [args.policy]
+
+    print(
+        "Semaphore Protocol demo (simulation only): scenario=%s seed=%d"
+        % (args.scenario, args.seed)
+    )
+    print(
+        "Flags are an ultra-low-bandwidth link; radio/packet links "
+        "crush them wherever they work (see SPEC.md section 12)."
+    )
+    header = "%-16s %12s %10s %14s %14s" % (
+        "policy",
+        "delivered",
+        "success",
+        "mean_latency",
+        "symbol_err",
+    )
+    print(header)
+    for policy in chosen:
+        try:
+            metrics = simulate(policy, args.scenario, seed=args.seed)
+        except Exception as exc:
+            print("semaphore: simulation failed: %s" % exc, file=sys.stderr)
+            return 1
+        if not isinstance(metrics, dict):
+            print(
+                "semaphore: simulation returned %r, expected dict of metrics"
+                % type(metrics).__name__,
+                file=sys.stderr,
+            )
+            return 1
+        delivered = "%s/%s" % (
+            metrics.get("messages_delivered", "?"),
+            metrics.get("messages_sent", "?"),
+        )
+        print(
+            "%-16s %12s %10s %14s %14s"
+            % (
+                policy,
+                delivered,
+                format_value(metrics.get("message_success_rate", "?")),
+                format_value(metrics.get("mean_latency_ticks", "?")),
+                format_value(metrics.get("symbol_error_rate", "?")),
+            )
+        )
+    return 0
+
+
+def run_bench(args):
+    bench_path = os.path.join(REPO_ROOT, "bench", "bench.py")
+    if not os.path.isfile(bench_path):
+        print(
+            "semaphore: refusing to run bench: %s not found." % bench_path,
+            file=sys.stderr,
+        )
+        return 2
+    spec = importlib.util.spec_from_file_location("semaphore_bench", bench_path)
+    module = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(module)
+    except Exception as exc:
+        print("semaphore: could not load bench harness: %s" % exc, file=sys.stderr)
+        return 1
+    return module.main([])
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(
+        prog="semaphore",
+        description=(
+            "Semaphore Protocol simulation: flag signalling as an "
+            "ultra-low-bandwidth protocol. Simulation only."
+        ),
+    )
+    subparsers = parser.add_subparsers(dest="command", metavar="command")
+    # required=True on add_subparsers needs Python 3.7+; set attribute
+    # explicitly for clarity across versions.
+    subparsers.required = True
+
+    demo = subparsers.add_parser(
+        "demo", help="compare policies on one scenario (simulation)"
+    )
+    demo.add_argument("--policy", default=None, help="only run this policy")
+    demo.add_argument(
+        "--scenario", default=DEFAULT_SCENARIO, help="scenario (default: clear)"
+    )
+    demo.add_argument(
+        "--seed", type=int, default=DEFAULT_SEED, help="seed (default: 42)"
+    )
+    demo.set_defaults(func=run_demo)
+
+    sim = subparsers.add_parser(
+        "sim", help="run one policy on one scenario and print metrics"
+    )
+    sim.add_argument(
+        "--policy", default=DEFAULT_POLICY, help="policy (default: semaphore)"
+    )
+    sim.add_argument(
+        "--scenario", default=DEFAULT_SCENARIO, help="scenario (default: clear)"
+    )
+    sim.add_argument(
+        "--seed", type=int, default=DEFAULT_SEED, help="seed (default: 42)"
+    )
+    sim.set_defaults(func=run_sim)
+
+    bench = subparsers.add_parser(
+        "bench",
+        help="run all policies x scenarios, >=5 seeds, write bench/results.json",
+    )
+    bench.set_defaults(func=run_bench)
+    return parser
+
+
+def main(argv=None):
+    parser = build_parser()
+    args = parser.parse_args(argv)  # argparse exits 2 on usage error, 0 on --help
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
